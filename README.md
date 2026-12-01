@@ -1,5 +1,7 @@
 # Deribit Index Prices
 
+**English** · [Русский](README.ru.md)
+
 [![Build, test and publish](https://github.com/Basselalshayeb2/deribit-index-prices/actions/workflows/ci.yml/badge.svg)](https://github.com/Basselalshayeb2/deribit-index-prices/actions/workflows/ci.yml)
 
 A Python service that collects the Deribit `btc_usd` and `eth_usd` index prices every minute, stores snapshots in PostgreSQL, and serves the saved data through FastAPI.
