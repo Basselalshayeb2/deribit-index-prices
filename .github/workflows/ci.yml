@@ -1,0 +1,69 @@
+name: Build, test and publish
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+      - name: Run lint and tests
+        run: |
+          python -m pip install -r requirements/dev.txt
+          ruff check app tests
+          python -m pytest -q
+      - name: Build and start the Compose stack
+        env:
+          DERIBIT_URL: http://127.0.0.1:9
+        run: |
+          cp .env.example .env
+          docker compose up -d --build --wait --wait-timeout 90
+      - name: Smoke-test FastAPI and PostgreSQL
+        run: |
+          curl --fail --silent --show-error http://localhost:8000/openapi.json > /dev/null
+          history=$(curl --fail --silent --show-error 'http://localhost:8000/prices?ticker=btc_usd')
+          test "$history" = '{"items":[],"next_cursor":null}'
+      - name: Print Compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop Compose
+        if: always()
+        run: |
+          if [ -f .env ]; then docker compose down --volumes; fi
+
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Build and publish the application image
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag "$image:$GITHUB_SHA" --tag "$image:latest" .
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:$GITHUB_SHA"
+          docker push "$image:latest"
